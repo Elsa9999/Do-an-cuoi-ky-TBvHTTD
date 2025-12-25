@@ -1,0 +1,29 @@
+# Các lệnh Git để push lên GitHub
+# Chạy từng lệnh một trong PowerShell hoặc Git Bash
+
+# 1. Khởi tạo git repository
+git init
+
+# 2. Thêm tất cả file
+git add .
+
+# 3. Tạo commit đầu tiên
+git commit -m "first commit"
+
+# 4. Đổi tên branch thành main
+git branch -M main
+
+# 5. Thêm remote GitHub
+git remote add origin https://github.com/Elsa9999/Do-an-cuoi-ky-TBvHTTD.git
+
+# 6. Push lên GitHub
+git push -u origin main
+
+# Lưu ý: Nếu remote đã tồn tại, dùng lệnh này để cập nhật:
+# git remote set-url origin https://github.com/Elsa9999/Do-an-cuoi-ky-TBvHTTD.git
+
+# Nếu push lỗi do authentication, bạn cần:
+# 1. Tạo Personal Access Token trên GitHub (Settings -> Developer settings -> Personal access tokens)
+# 2. Dùng token làm password khi push
+# Hoặc dùng GitHub Desktop để xác thực tự động
+

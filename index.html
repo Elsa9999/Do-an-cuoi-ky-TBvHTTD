@@ -1,0 +1,925 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hệ Thống Tưới Tiêu Thông Minh - Adaptive Learning</title>
+    <script src="https://unpkg.com/mqtt@5.3.0/dist/mqtt.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        
+        body {
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            background: linear-gradient(135deg, #0f0f23 0%, #1a1a3e 50%, #0d1b2a 100%);
+            min-height: 100vh;
+            color: #eee;
+            padding: 20px;
+        }
+
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 16px;
+            padding: 20px 24px;
+            background: rgba(255,255,255,0.03);
+            border-radius: 16px;
+            margin-bottom: 24px;
+            border: 1px solid rgba(255,255,255,0.08);
+        }
+
+        .header-left { display: flex; align-items: center; gap: 16px; }
+        .header-left .logo-container { flex-shrink: 0; }
+        .header-left .logo-container img { height: 60px; width: auto; display: block; }
+        .header-left h1 { font-size: 1.4rem; font-weight: 700; margin-bottom: 4px; }
+        .header-left p { font-size: 0.8rem; color: #888; }
+        .header-right { display: flex; gap: 12px; flex-wrap: wrap; }
+
+        .status-badge {
+            display: flex; align-items: center; gap: 8px;
+            padding: 8px 16px; border-radius: 20px;
+            font-weight: 600; font-size: 0.8rem;
+        }
+        .status-badge .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+        .status-badge.connected { background: rgba(39, 174, 96, 0.15); color: #2ecc71; }
+        .status-badge.disconnected { background: rgba(231, 76, 60, 0.15); color: #e74c3c; }
+        .status-badge.online { background: rgba(52, 152, 219, 0.15); color: #3498db; }
+        .status-badge.offline { background: rgba(241, 196, 15, 0.15); color: #f1c40f; }
+
+        .main-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 24px; }
+
+        .node-card {
+            background: rgba(255,255,255,0.03);
+            border-radius: 16px; padding: 20px;
+            border: 1px solid rgba(255,255,255,0.08);
+            transition: all 0.3s; position: relative;
+        }
+        .node-card:hover { transform: translateY(-2px); box-shadow: 0 10px 30px rgba(0,0,0,0.3); }
+        .node-card.offline-node { opacity: 0.6; border-color: rgba(231, 76, 60, 0.5); }
+        .node-card.mode-auto { border-color: rgba(52, 152, 219, 0.6); box-shadow: 0 0 20px rgba(52, 152, 219, 0.15); }
+        .node-card.mode-manual { border-color: rgba(155, 89, 182, 0.6); box-shadow: 0 0 20px rgba(155, 89, 182, 0.15); }
+        .node-card.mode-schedule { border-color: rgba(230, 126, 34, 0.6); box-shadow: 0 0 20px rgba(230, 126, 34, 0.15); }
+
+        .node-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+        .node-title { display: flex; align-items: center; gap: 10px; }
+        .node-title h3 { font-size: 1.1rem; font-weight: 700; }
+
+        .node-online-status { font-size: 0.7rem; padding: 4px 10px; border-radius: 12px; font-weight: 600; }
+        .node-online-status.online { background: rgba(39, 174, 96, 0.2); color: #2ecc71; }
+        .node-online-status.late { background: rgba(241, 196, 15, 0.2); color: #f1c40f; }  /* Yellow, non-blinking - indicates delayed but expected update */
+        .node-online-status.offline { background: rgba(231, 76, 60, 0.2); color: #e74c3c; animation: blink 1s infinite; }
+        @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+
+        .node-state { padding: 5px 12px; border-radius: 16px; font-size: 0.7rem; font-weight: 700; text-transform: uppercase; }
+        .node-state.idle { background: rgba(52, 152, 219, 0.25); color: #3498db; }
+        .node-state.irrigating { background: rgba(39, 174, 96, 0.25); color: #2ecc71; }
+        .node-state.cooldown { background: rgba(241, 196, 15, 0.25); color: #f1c40f; }
+        .node-state.manual { background: rgba(155, 89, 182, 0.25); color: #9b59b6; }
+        .node-state.fault { background: rgba(231, 76, 60, 0.25); color: #e74c3c; }
+
+        .mode-indicator { text-align: center; padding: 6px 12px; border-radius: 8px; font-size: 0.7rem; font-weight: 700; text-transform: uppercase; margin-bottom: 12px; }
+        .mode-indicator.auto { background: linear-gradient(135deg, rgba(52, 152, 219, 0.2), rgba(41, 128, 185, 0.1)); color: #3498db; border: 1px solid rgba(52, 152, 219, 0.3); }
+        .mode-indicator.manual { background: linear-gradient(135deg, rgba(155, 89, 182, 0.2), rgba(142, 68, 173, 0.1)); color: #9b59b6; border: 1px solid rgba(155, 89, 182, 0.3); }
+        .mode-indicator.schedule { background: linear-gradient(135deg, rgba(230, 126, 34, 0.2), rgba(211, 84, 0, 0.1)); color: #e67e22; border: 1px solid rgba(230, 126, 34, 0.3); }
+        .mode-indicator.unknown { background: rgba(127, 140, 141, 0.2); color: #7f8c8d; border: 1px solid rgba(127, 140, 141, 0.3); }
+
+        .soil-display { text-align: center; padding: 20px; background: linear-gradient(135deg, rgba(52,152,219,0.1), rgba(41,128,185,0.05)); border-radius: 12px; margin-bottom: 16px; }
+        .soil-label { font-size: 0.75rem; color: #888; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px; }
+        .soil-value { font-size: 2.8rem; font-weight: 800; }
+        .soil-value .unit { font-size: 1.2rem; color: #888; }
+        .soil-value.dry { color: #e74c3c; }
+        .soil-value.normal { color: #f1c40f; }
+        .soil-value.wet { color: #2ecc71; }
+
+        .soil-bar { height: 6px; background: rgba(255,255,255,0.1); border-radius: 3px; margin-top: 12px; overflow: hidden; }
+        .soil-bar-fill { height: 100%; border-radius: 3px; transition: width 0.5s, background 0.5s; }
+        .soil-bar-fill.dry { background: linear-gradient(90deg, #e74c3c, #c0392b); }
+        .soil-bar-fill.normal { background: linear-gradient(90deg, #f1c40f, #f39c12); }
+        .soil-bar-fill.wet { background: linear-gradient(90deg, #2ecc71, #27ae60); }
+
+        .config-display { background: rgba(0,0,0,0.2); border-radius: 10px; padding: 12px; margin-bottom: 16px; }
+        .config-display .config-title { font-size: 0.7rem; color: #888; text-transform: uppercase; margin-bottom: 8px; display: flex; align-items: center; gap: 6px; }
+        .config-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+        .config-item { text-align: center; padding: 8px; background: rgba(255,255,255,0.05); border-radius: 8px; }
+        .config-item .label { font-size: 0.6rem; color: #666; margin-bottom: 4px; }
+        .config-item .value { font-size: 1rem; font-weight: 700; color: #3498db; }
+
+        /* ================= ADAPTIVE PANEL ================= */
+        .adaptive-panel {
+            background: linear-gradient(135deg, rgba(155, 89, 182, 0.15), rgba(142, 68, 173, 0.08));
+            border: 1px solid rgba(155, 89, 182, 0.3);
+            border-radius: 10px; padding: 12px; margin-bottom: 16px;
+        }
+        .adaptive-panel.has-recommendation {
+            border-color: rgba(46, 204, 113, 0.5);
+            background: linear-gradient(135deg, rgba(46, 204, 113, 0.15), rgba(39, 174, 96, 0.08));
+            animation: pulse-glow 2s infinite;
+        }
+        @keyframes pulse-glow {
+            0%, 100% { box-shadow: 0 0 10px rgba(46, 204, 113, 0.2); }
+            50% { box-shadow: 0 0 20px rgba(46, 204, 113, 0.4); }
+        }
+        .adaptive-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+        .adaptive-header .title { font-size: 0.7rem; color: #9b59b6; font-weight: 700; text-transform: uppercase; display: flex; align-items: center; gap: 6px; }
+        .adaptive-header.has-recommendation .title { color: #2ecc71; }
+        .adaptive-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 10px; }
+        .adaptive-stat { text-align: center; padding: 6px; background: rgba(0,0,0,0.2); border-radius: 6px; }
+        .adaptive-stat .stat-label { font-size: 0.55rem; color: #666; margin-bottom: 2px; }
+        .adaptive-stat .stat-value { font-size: 0.85rem; font-weight: 700; color: #9b59b6; }
+        .adaptive-recommendation { background: rgba(46, 204, 113, 0.1); border: 1px solid rgba(46, 204, 113, 0.3); border-radius: 8px; padding: 10px; display: none; }
+        .adaptive-recommendation.show { display: block; }
+        .recommendation-text { font-size: 0.75rem; color: #2ecc71; margin-bottom: 8px; text-align: center; }
+        .recommendation-values { display: flex; justify-content: center; gap: 20px; margin-bottom: 10px; }
+        .rec-value { text-align: center; }
+        .rec-value .label { font-size: 0.6rem; color: #888; }
+        .rec-value .current { font-size: 0.8rem; color: #888; text-decoration: line-through; }
+        .rec-value .new { font-size: 1.1rem; font-weight: 700; color: #2ecc71; }
+        .recommendation-buttons { display: flex; gap: 8px; }
+        .btn-accept { flex: 1; background: linear-gradient(135deg, #27ae60, #2ecc71); color: #fff; border: none; padding: 8px; border-radius: 6px; font-size: 0.7rem; font-weight: 700; cursor: pointer; }
+        .btn-reject { flex: 1; background: rgba(255,255,255,0.1); color: #888; border: none; padding: 8px; border-radius: 6px; font-size: 0.7rem; font-weight: 700; cursor: pointer; }
+        .confidence-bar { height: 4px; background: rgba(255,255,255,0.1); border-radius: 2px; margin-top: 8px; overflow: hidden; }
+        .confidence-fill { height: 100%; background: linear-gradient(90deg, #9b59b6, #8e44ad); border-radius: 2px; transition: width 0.5s; }
+
+        .sensor-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 16px; }
+        .sensor-item { background: rgba(0,0,0,0.2); padding: 12px; border-radius: 10px; text-align: center; }
+        .sensor-item .label { font-size: 0.65rem; color: #666; text-transform: uppercase; margin-bottom: 4px; }
+        .sensor-item .value { font-size: 1.1rem; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 4px; }
+        .sensor-item .value .unit { font-size: 0.7rem; color: #888; }
+
+        .signal-icon { display: flex; align-items: flex-end; gap: 2px; height: 14px; }
+        .signal-icon .bar { width: 3px; background: #444; border-radius: 1px; }
+        .signal-icon .bar:nth-child(1) { height: 4px; }
+        .signal-icon .bar:nth-child(2) { height: 7px; }
+        .signal-icon .bar:nth-child(3) { height: 10px; }
+        .signal-icon .bar:nth-child(4) { height: 14px; }
+        .signal-icon.excellent .bar { background: #2ecc71; }
+        .signal-icon.good .bar:nth-child(1), .signal-icon.good .bar:nth-child(2), .signal-icon.good .bar:nth-child(3) { background: #f1c40f; }
+        .signal-icon.fair .bar:nth-child(1), .signal-icon.fair .bar:nth-child(2) { background: #e67e22; }
+        .signal-icon.poor .bar:nth-child(1) { background: #e74c3c; }
+
+        .relay-status { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 14px; border-radius: 10px; font-weight: 700; margin-bottom: 16px; transition: all 0.3s; }
+        .relay-status.on { background: linear-gradient(135deg, #27ae60, #2ecc71); color: #fff; box-shadow: 0 4px 20px rgba(39, 174, 96, 0.4); }
+        .relay-status.off { background: rgba(149, 165, 166, 0.2); color: #95a5a6; }
+
+        .controls { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+        .btn { padding: 10px 12px; border: none; border-radius: 8px; font-size: 0.75rem; font-weight: 700; cursor: pointer; transition: all 0.2s; text-transform: uppercase; }
+        .btn:hover:not(:disabled) { transform: translateY(-2px); }
+        .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+        .btn-on { background: linear-gradient(135deg, #27ae60, #2ecc71); color: #fff; }
+        .btn-off { background: linear-gradient(135deg, #e74c3c, #c0392b); color: #fff; }
+        .btn-auto { background: linear-gradient(135deg, #3498db, #2980b9); color: #fff; }
+        .btn-schedule { background: linear-gradient(135deg, #e67e22, #d35400); color: #fff; }
+        .btn-config { background: linear-gradient(135deg, #9b59b6, #8e44ad); color: #fff; grid-column: span 2; }
+
+        .fault-alert { display: none; background: linear-gradient(135deg, rgba(231, 76, 60, 0.2), rgba(192, 57, 43, 0.1)); border: 1px solid rgba(231, 76, 60, 0.5); border-radius: 10px; padding: 12px; margin-bottom: 16px; text-align: center; animation: fault-pulse 1.5s infinite; }
+        .fault-alert.show { display: block; }
+        @keyframes fault-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.7; } }
+        .fault-alert .fault-icon { font-size: 1.5rem; margin-bottom: 8px; }
+        .fault-alert .fault-text { color: #e74c3c; font-weight: 700; font-size: 0.85rem; margin-bottom: 10px; }
+        .fault-alert .fault-desc { color: #aaa; font-size: 0.7rem; margin-bottom: 12px; }
+
+        .last-update { text-align: center; margin-top: 12px; font-size: 0.7rem; color: #555; }
+        .threshold-legend { display: flex; justify-content: center; gap: 20px; margin-top: 8px; font-size: 0.65rem; color: #666; }
+        .threshold-legend span { display: flex; align-items: center; gap: 4px; }
+        .threshold-legend .dot { width: 8px; height: 8px; border-radius: 50%; }
+        .threshold-legend .dot.dry { background: #e74c3c; }
+        .threshold-legend .dot.normal { background: #f1c40f; }
+        .threshold-legend .dot.wet { background: #2ecc71; }
+
+        .modal-overlay { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.7); z-index: 1000; justify-content: center; align-items: center; padding: 20px; }
+        .modal-overlay.show { display: flex; }
+        .modal { background: linear-gradient(135deg, #1a1a3e 0%, #0d1b2a 100%); border-radius: 16px; padding: 24px; max-width: 400px; width: 100%; border: 1px solid rgba(255,255,255,0.1); }
+        .modal h2 { font-size: 1.2rem; margin-bottom: 20px; text-align: center; }
+        .modal-form { display: flex; flex-direction: column; gap: 16px; }
+        .form-group { display: flex; flex-direction: column; gap: 6px; }
+        .form-group label { font-size: 0.8rem; color: #888; font-weight: 600; }
+        .form-group input, .form-group select { padding: 12px; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; background: rgba(0,0,0,0.3); color: #fff; font-size: 1rem; }
+        .form-group input:focus, .form-group select:focus { outline: none; border-color: #3498db; }
+        .range-value { display: flex; justify-content: space-between; font-size: 0.75rem; color: #666; margin-top: 4px; }
+        .modal-buttons { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin-top: 20px; }
+        .btn-cancel { background: rgba(255,255,255,0.1); color: #aaa; }
+        .btn-apply { background: linear-gradient(135deg, #27ae60, #2ecc71); color: #fff; }
+
+        .chart-section, .log-section { background: rgba(255,255,255,0.03); border-radius: 16px; padding: 20px; margin-bottom: 24px; border: 1px solid rgba(255,255,255,0.08); }
+        .section-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+        .section-header h2 { font-size: 1rem; font-weight: 600; }
+        .section-header .actions { display: flex; gap: 8px; }
+        .btn-small { padding: 6px 12px; border: none; border-radius: 6px; font-size: 0.7rem; font-weight: 600; cursor: pointer; background: rgba(255,255,255,0.1); color: #aaa; }
+        .btn-small:hover { background: rgba(255,255,255,0.15); color: #fff; }
+        .chart-container { position: relative; height: 200px; }
+
+        .log-container { background: rgba(0,0,0,0.3); border-radius: 10px; padding: 12px; height: 180px; overflow-y: auto; font-family: 'Consolas', monospace; font-size: 0.75rem; line-height: 1.6; }
+        .log-entry { padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,0.05); display: flex; gap: 8px; }
+        .log-time { color: #666; flex-shrink: 0; }
+        .log-msg { color: #aaa; }
+        .log-entry.info .log-msg { color: #3498db; }
+        .log-entry.success .log-msg { color: #2ecc71; }
+        .log-entry.warning .log-msg { color: #f1c40f; }
+        .log-entry.error .log-msg { color: #e74c3c; }
+
+        .log-container::-webkit-scrollbar { width: 6px; }
+        .log-container::-webkit-scrollbar-track { background: rgba(255,255,255,0.05); border-radius: 3px; }
+        .log-container::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 3px; }
+
+        @media (max-width: 768px) {
+            body { padding: 12px; }
+            .header { flex-direction: column; text-align: center; }
+            .main-grid { grid-template-columns: 1fr; }
+            .soil-value { font-size: 2.2rem; }
+            .adaptive-stats { grid-template-columns: repeat(2, 1fr); }
+        }
+        @media (max-width: 480px) {
+            .header-right { justify-content: center; }
+            .controls { grid-template-columns: 1fr; }
+            .controls .btn-config { grid-column: span 1; }
+            .header-left .logo-container img { height: 45px; }
+        }
+
+        /* Footer */
+        .footer {
+            text-align: center;
+            padding: 20px;
+            margin-top: 40px;
+            background: rgba(255,255,255,0.02);
+            border-radius: 16px;
+            border: 1px solid rgba(255,255,255,0.05);
+        }
+        .footer-content {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+            font-size: 0.85rem;
+            color: #888;
+        }
+        .footer-content .author {
+            color: #aaa;
+            font-weight: 500;
+        }
+        .footer-content .separator {
+            color: #555;
+        }
+        .footer-content a {
+            color: #3498db;
+            text-decoration: none;
+            transition: color 0.3s;
+        }
+        .footer-content a:hover {
+            color: #2ecc71;
+        }
+    </style>
+</head>
+<body>
+    <header class="header">
+        <div class="header-left">
+            <div class="logo-container">
+                <img src="Logo_PTIT_University.png" alt="PTIT Logo" />
+            </div>
+            <div>
+                <h1>🌱 Hệ Thống Tưới Tiêu Thông Minh</h1>
+                <p>🧠 Adaptive Learning - Ngưỡng Tự Học</p>
+            </div>
+        </div>
+        <div class="header-right">
+            <div id="mqttStatus" class="status-badge disconnected">
+                <span class="dot"></span>
+                <span id="mqttText">Đang kết nối...</span>
+            </div>
+            <div id="gwStatus" class="status-badge offline">
+                <span class="dot"></span>
+                <span id="gwText">Gateway: Chờ...</span>
+            </div>
+        </div>
+    </header>
+
+    <div class="main-grid">
+        <!-- Node 1 -->
+        <div class="node-card" id="card-n1">
+            <div class="node-header">
+                <div class="node-title">
+                    <h3>📡 Node 1</h3>
+                    <span class="node-online-status offline" id="online-n1">Chờ dữ liệu</span>
+                </div>
+                <span class="node-state idle" id="state-n1">--</span>
+            </div>
+
+            <div class="mode-indicator unknown" id="mode-n1">⏳ Chờ dữ liệu...</div>
+
+            <div class="fault-alert" id="fault-n1">
+                <div class="fault-icon">⚠️</div>
+                <div class="fault-text">LỖI CẢM BIẾN!</div>
+                <div class="fault-desc">Kiểm tra kết nối cảm biến độ ẩm</div>
+                <button class="btn btn-schedule" onclick="sendLegacyCmd('n1','RESET_FAULT')">🔄 Reset Lỗi</button>
+            </div>
+
+            <div class="soil-display">
+                <div class="soil-label">Độ Ẩm Đất</div>
+                <div class="soil-value" id="soil-n1">--<span class="unit">%</span></div>
+                <div class="soil-bar"><div class="soil-bar-fill" id="soilbar-n1" style="width: 0%"></div></div>
+                <div class="threshold-legend" id="legend-n1">
+                    <span><span class="dot dry"></span> Khô (&lt;35%)</span>
+                    <span><span class="dot normal"></span> Bình thường</span>
+                    <span><span class="dot wet"></span> Đủ ẩm (&gt;45%)</span>
+                </div>
+            </div>
+
+            <div class="config-display">
+                <div class="config-title">⚙️ Cấu hình đang hoạt động</div>
+                <div class="config-grid">
+                    <div class="config-item"><div class="label">Ngưỡng thấp</div><div class="value" id="cfg-low-n1">35%</div></div>
+                    <div class="config-item"><div class="label">Ngưỡng cao</div><div class="value" id="cfg-high-n1">45%</div></div>
+                    <div class="config-item"><div class="label">Thời gian tưới</div><div class="value" id="cfg-dur-n1">5 ph</div></div>
+                </div>
+            </div>
+
+            <!-- Adaptive Learning Panel -->
+            <div class="adaptive-panel" id="adaptive-n1">
+                <div class="adaptive-header" id="adaptive-header-n1">
+                    <div class="title">🧠 Học Thích Ứng</div>
+                    <span style="font-size: 0.6rem; color: #666;" id="adaptive-uptime-n1">--</span>
+                </div>
+                <div class="adaptive-stats">
+                    <div class="adaptive-stat"><div class="stat-label">Số lần tưới</div><div class="stat-value" id="stat-cycles-n1">0</div></div>
+                    <div class="adaptive-stat"><div class="stat-label">Thời gian bơm</div><div class="stat-value" id="stat-ontime-n1">0s</div></div>
+                    <div class="adaptive-stat"><div class="stat-label">Độ ẩm TB</div><div class="stat-value" id="stat-avgsoil-n1">--%</div></div>
+                    <div class="adaptive-stat"><div class="stat-label">Mẫu thu thập</div><div class="stat-value" id="stat-samples-n1">0</div></div>
+                </div>
+                <div class="confidence-bar"><div class="confidence-fill" id="confidence-n1" style="width: 0%"></div></div>
+                <div class="adaptive-recommendation" id="recommendation-n1">
+                    <div class="recommendation-text" id="rec-text-n1">💡 Hệ thống đề xuất điều chỉnh ngưỡng</div>
+                    <div class="recommendation-values">
+                        <div class="rec-value"><div class="label">Ngưỡng thấp</div><div class="current" id="rec-low-current-n1">35%</div><div class="new" id="rec-low-new-n1">→ 38%</div></div>
+                        <div class="rec-value"><div class="label">Ngưỡng cao</div><div class="current" id="rec-high-current-n1">45%</div><div class="new" id="rec-high-new-n1">→ 50%</div></div>
+                    </div>
+                    <div class="recommendation-buttons">
+                        <button class="btn-accept" onclick="acceptRecommendation('n1')">✓ Áp dụng</button>
+                        <button class="btn-reject" onclick="rejectRecommendation('n1')">✕ Bỏ qua</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="sensor-grid">
+                <div class="sensor-item"><div class="label">Tín hiệu</div><div class="value"><div class="signal-icon" id="signal-n1"><div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div></div><span id="rssi-n1">--</span><span class="unit">dBm</span></div></div>
+                <div class="sensor-item"><div class="label">SNR</div><div class="value"><span id="snr-n1">--</span><span class="unit">dB</span></div></div>
+            </div>
+
+            <div class="relay-status off" id="relay-n1">🔌 VAN NƯỚC: TẮT</div>
+
+            <div class="controls">
+                <button class="btn btn-on" onclick="sendLegacyCmd('n1','FORCE_ON')">💧 Bật</button>
+                <button class="btn btn-off" onclick="sendLegacyCmd('n1','FORCE_OFF')">⏹️ Tắt</button>
+                <button class="btn btn-auto" onclick="sendLegacyCmd('n1','AUTO')">🤖 Tự động</button>
+                <button class="btn btn-schedule" onclick="showScheduleModal('n1')">⏰ Hẹn giờ</button>
+                <button class="btn btn-config" onclick="showConfigModal('n1')">⚙️ Cấu hình</button>
+            </div>
+            <div class="last-update" id="update-n1">Cập nhật: --</div>
+        </div>
+
+        <!-- Node 2 -->
+        <div class="node-card" id="card-n2">
+            <div class="node-header">
+                <div class="node-title">
+                    <h3>📡 Node 2</h3>
+                    <span class="node-online-status offline" id="online-n2">Chờ dữ liệu</span>
+                </div>
+                <span class="node-state idle" id="state-n2">--</span>
+            </div>
+
+            <div class="mode-indicator unknown" id="mode-n2">⏳ Chờ dữ liệu...</div>
+
+            <div class="fault-alert" id="fault-n2">
+                <div class="fault-icon">⚠️</div>
+                <div class="fault-text">LỖI CẢM BIẾN!</div>
+                <div class="fault-desc">Kiểm tra kết nối cảm biến độ ẩm</div>
+                <button class="btn btn-schedule" onclick="sendLegacyCmd('n2','RESET_FAULT')">🔄 Reset Lỗi</button>
+            </div>
+
+            <div class="soil-display">
+                <div class="soil-label">Độ Ẩm Đất</div>
+                <div class="soil-value" id="soil-n2">--<span class="unit">%</span></div>
+                <div class="soil-bar"><div class="soil-bar-fill" id="soilbar-n2" style="width: 0%"></div></div>
+                <div class="threshold-legend" id="legend-n2">
+                    <span><span class="dot dry"></span> Khô (&lt;35%)</span>
+                    <span><span class="dot normal"></span> Bình thường</span>
+                    <span><span class="dot wet"></span> Đủ ẩm (&gt;45%)</span>
+                </div>
+            </div>
+
+            <div class="config-display">
+                <div class="config-title">⚙️ Cấu hình đang hoạt động</div>
+                <div class="config-grid">
+                    <div class="config-item"><div class="label">Ngưỡng thấp</div><div class="value" id="cfg-low-n2">35%</div></div>
+                    <div class="config-item"><div class="label">Ngưỡng cao</div><div class="value" id="cfg-high-n2">45%</div></div>
+                    <div class="config-item"><div class="label">Thời gian tưới</div><div class="value" id="cfg-dur-n2">5 ph</div></div>
+                </div>
+            </div>
+
+            <!-- Adaptive Learning Panel -->
+            <div class="adaptive-panel" id="adaptive-n2">
+                <div class="adaptive-header" id="adaptive-header-n2">
+                    <div class="title">🧠 Học Thích Ứng</div>
+                    <span style="font-size: 0.6rem; color: #666;" id="adaptive-uptime-n2">--</span>
+                </div>
+                <div class="adaptive-stats">
+                    <div class="adaptive-stat"><div class="stat-label">Số lần tưới</div><div class="stat-value" id="stat-cycles-n2">0</div></div>
+                    <div class="adaptive-stat"><div class="stat-label">Thời gian bơm</div><div class="stat-value" id="stat-ontime-n2">0s</div></div>
+                    <div class="adaptive-stat"><div class="stat-label">Độ ẩm TB</div><div class="stat-value" id="stat-avgsoil-n2">--%</div></div>
+                    <div class="adaptive-stat"><div class="stat-label">Mẫu thu thập</div><div class="stat-value" id="stat-samples-n2">0</div></div>
+                </div>
+                <div class="confidence-bar"><div class="confidence-fill" id="confidence-n2" style="width: 0%"></div></div>
+                <div class="adaptive-recommendation" id="recommendation-n2">
+                    <div class="recommendation-text" id="rec-text-n2">💡 Hệ thống đề xuất điều chỉnh ngưỡng</div>
+                    <div class="recommendation-values">
+                        <div class="rec-value"><div class="label">Ngưỡng thấp</div><div class="current" id="rec-low-current-n2">35%</div><div class="new" id="rec-low-new-n2">→ 38%</div></div>
+                        <div class="rec-value"><div class="label">Ngưỡng cao</div><div class="current" id="rec-high-current-n2">45%</div><div class="new" id="rec-high-new-n2">→ 50%</div></div>
+                    </div>
+                    <div class="recommendation-buttons">
+                        <button class="btn-accept" onclick="acceptRecommendation('n2')">✓ Áp dụng</button>
+                        <button class="btn-reject" onclick="rejectRecommendation('n2')">✕ Bỏ qua</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="sensor-grid">
+                <div class="sensor-item"><div class="label">Tín hiệu</div><div class="value"><div class="signal-icon" id="signal-n2"><div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div></div><span id="rssi-n2">--</span><span class="unit">dBm</span></div></div>
+                <div class="sensor-item"><div class="label">SNR</div><div class="value"><span id="snr-n2">--</span><span class="unit">dB</span></div></div>
+            </div>
+
+            <div class="relay-status off" id="relay-n2">🔌 VAN NƯỚC: TẮT</div>
+
+            <div class="controls">
+                <button class="btn btn-on" onclick="sendLegacyCmd('n2','FORCE_ON')">💧 Bật</button>
+                <button class="btn btn-off" onclick="sendLegacyCmd('n2','FORCE_OFF')">⏹️ Tắt</button>
+                <button class="btn btn-auto" onclick="sendLegacyCmd('n2','AUTO')">🤖 Tự động</button>
+                <button class="btn btn-schedule" onclick="showScheduleModal('n2')">⏰ Hẹn giờ</button>
+                <button class="btn btn-config" onclick="showConfigModal('n2')">⚙️ Cấu hình</button>
+            </div>
+            <div class="last-update" id="update-n2">Cập nhật: --</div>
+        </div>
+    </div>
+
+    <!-- Config Modal -->
+    <div class="modal-overlay" id="configModal">
+        <div class="modal">
+            <h2>⚙️ Cấu Hình Node <span id="configNodeId"></span></h2>
+            <div class="modal-form">
+                <div class="form-group"><label>Chế độ</label><select id="configMode"><option value="AUTO">🤖 Tự động</option><option value="MANUAL">🎛️ Thủ công</option></select></div>
+                <div class="form-group"><label>Ngưỡng thấp (%)</label><input type="range" id="configLow" min="10" max="80" value="35"><div class="range-value"><span>10%</span><span id="configLowValue">35%</span><span>80%</span></div></div>
+                <div class="form-group"><label>Ngưỡng cao (%)</label><input type="range" id="configHigh" min="20" max="90" value="45"><div class="range-value"><span>20%</span><span id="configHighValue">45%</span><span>90%</span></div></div>
+                <div class="form-group"><label>Thời gian tưới (phút)</label><input type="number" id="configDuration" min="1" max="60" value="5"></div>
+            </div>
+            <div class="modal-buttons">
+                <button class="btn btn-cancel" onclick="hideConfigModal()">Hủy</button>
+                <button class="btn" style="background: rgba(241, 196, 15, 0.2); color: #f1c40f; border: 1px solid rgba(241, 196, 15, 0.3);" onclick="resetConfig()">🔄 Reset</button>
+                <button class="btn btn-apply" onclick="applyConfig()">Áp dụng</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Schedule Modal -->
+    <div class="modal-overlay" id="scheduleModal">
+        <div class="modal">
+            <h2>⏰ Tưới Theo Lịch - Node <span id="scheduleNodeId"></span></h2>
+            <div class="modal-form">
+                <div class="form-group"><label>Thời gian tưới (phút)</label><input type="number" id="scheduleDuration" min="1" max="60" value="10"></div>
+                <p style="font-size: 0.8rem; color: #888;">Bơm sẽ bật ngay và tự động tắt sau thời gian đã chọn.</p>
+            </div>
+            <div class="modal-buttons"><button class="btn btn-cancel" onclick="hideScheduleModal()">Hủy</button><button class="btn btn-apply" onclick="applySchedule()">🚿 Bắt đầu</button></div>
+        </div>
+    </div>
+
+    <!-- Chart Section -->
+    <div class="chart-section">
+        <div class="section-header"><h2>📊 Biểu Đồ Độ Ẩm</h2><div class="actions"><button class="btn-small" onclick="clearChart()">🗑️ Xóa</button></div></div>
+        <div class="chart-container"><canvas id="soilChart"></canvas></div>
+    </div>
+
+    <!-- Log Section -->
+    <div class="log-section">
+        <div class="section-header"><h2>📋 Nhật Ký</h2><div class="actions"><button class="btn-small" onclick="clearLog()">🗑️ Xóa</button></div></div>
+        <div class="log-container" id="logContainer"></div>
+    </div>
+
+    <!-- Footer -->
+    <footer class="footer">
+        <div class="footer-content">
+            <span>© 2024 Hệ Thống Tưới Tiêu Thông Minh</span>
+            <span class="separator">•</span>
+            <span class="author">Tác giả: Liên Gia Bảo</span>
+            <span class="separator">•</span>
+            <span>PTIT</span>
+        </div>
+    </footer>
+
+    <script>
+        // ================= CONFIG =================
+        const MQTT_URL = 'wss://d3885640cb7a4dc789b9e0215fcfaa4b.s1.eu.hivemq.cloud:8884/mqtt';
+        const MQTT_USER = 'liengiabao';
+        const MQTT_PASS = '@Lgb010304';
+        const TOPIC_N1_STATE = 'wsn/tbht/n1/state';
+        const TOPIC_N2_STATE = 'wsn/tbht/n2/state';
+        const TOPIC_GW_ONLINE = 'wsn/tbht/gwA/online';
+        const TOPIC_CMD = 'wsn/tbht/gwA/cmd';
+        // LoRa-appropriate timeout values: nodes send every ~15s, but ACK retries and half-duplex delays can cause 30-45s gaps
+        const SEND_INTERVAL = 15000;        // Node send interval (matches firmware)
+        const OFFLINE_TIMEOUT = 35000;     // Increased from 10s to 35s to tolerate LoRa latency, retries, and half-duplex behavior
+
+        // ================= ADAPTIVE LEARNING CONFIG =================
+        const ADAPTIVE_MIN_SAMPLES = 60;        // Tối thiểu 60 mẫu (30 phút) để đề xuất
+        const ADAPTIVE_MIN_UPTIME = 30;         // Tối thiểu 30 phút uptime
+        const ADAPTIVE_ADJUST_STEP = 3;         // Điều chỉnh 3% mỗi lần
+        const ADAPTIVE_AVG_TOO_WET = 65;        // Độ ẩm TB > 65% = quá ẩm
+        const ADAPTIVE_AVG_TOO_DRY = 25;        // Độ ẩm TB < 25% = quá khô
+        const ADAPTIVE_CYCLES_TOO_MANY = 5;     // > 5 lần tưới/ngày = quá nhiều
+
+        // ================= GLOBAL STATE =================
+        let client = null;
+        let chart = null;
+        let chartData = { n1: [], n2: [], labels: [] };
+        let lastUpdate = { n1: 0, n2: 0 };
+        let previousRelayState = { n1: null, n2: null };
+        let currentConfigNode = null;
+        let currentScheduleNode = null;
+
+        // Node configs and stats
+        let nodeConfigs = {
+            n1: { low: 35, high: 45, duration: 5, mode: 'AUTO' },
+            n2: { low: 35, high: 45, duration: 5, mode: 'AUTO' }
+        };
+
+        let nodeStats = {
+            n1: { cycles: 0, on_sec: 0, avg_soil: 0, samples: 0, uptime: 0 },
+            n2: { cycles: 0, on_sec: 0, avg_soil: 0, samples: 0, uptime: 0 }
+        };
+
+        // Adaptive recommendations
+        let recommendations = {
+            n1: { hasRec: false, newLow: 35, newHigh: 45, reason: '' },
+            n2: { hasRec: false, newLow: 35, newHigh: 45, reason: '' }
+        };
+
+        // Lưu dữ liệu Node gần nhất để cập nhật UI ngay khi áp dụng ngưỡng tự học
+        let lastNodeData = {
+            n1: {},
+            n2: {}
+        };
+
+        // ================= INIT =================
+        document.addEventListener('DOMContentLoaded', () => {
+            initChart();
+            loadChartData();
+            connectMQTT();
+            setupRangeInputs();
+            setInterval(checkOfflineNodes, 1000);
+            if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+        });
+
+        function setupRangeInputs() {
+            document.getElementById('configLow').addEventListener('input', e => document.getElementById('configLowValue').textContent = e.target.value + '%');
+            document.getElementById('configHigh').addEventListener('input', e => document.getElementById('configHighValue').textContent = e.target.value + '%');
+        }
+
+        // ================= MQTT =================
+        function connectMQTT() {
+            addLog('Đang kết nối MQTT...', 'info');
+            client = mqtt.connect(MQTT_URL, { clientId: 'web_' + Math.random().toString(36).substr(2, 8), username: MQTT_USER, password: MQTT_PASS, clean: true, reconnectPeriod: 5000 });
+            client.on('connect', () => { updateMQTTStatus(true); addLog('Đã kết nối MQTT', 'success'); client.subscribe([TOPIC_N1_STATE, TOPIC_N2_STATE, TOPIC_GW_ONLINE]); });
+            client.on('message', (topic, payload) => handleMessage(topic, payload.toString()));
+            client.on('error', err => { addLog('Lỗi MQTT: ' + err.message, 'error'); updateMQTTStatus(false); });
+            client.on('close', () => { updateMQTTStatus(false); addLog('Mất kết nối MQTT', 'warning'); });
+        }
+
+        function handleMessage(topic, payload) {
+            if (topic === TOPIC_GW_ONLINE) { updateGatewayStatus(payload === 'online'); return; }
+            try {
+                const raw = JSON.parse(payload);
+                const id = raw.id;
+                if (id !== 'n1' && id !== 'n2') return;
+                
+                // Chuyển đổi short keys → full keys (tương thích cả 2 format)
+                const modeMap = ['AUTO', 'MANUAL', 'SCHEDULE'];
+                const stateMap = ['IDLE', 'IRRIGATING', 'COOLDOWN', 'MANUAL', 'FAULT'];
+                
+                const data = {
+                    id: id,
+                    soil: raw.soil ?? raw.s,
+                    relay: raw.relay ?? (raw.r === 1),
+                    mode: raw.mode ?? modeMap[raw.m] ?? 'AUTO',
+                    state: raw.state ?? stateMap[raw.st] ?? 'IDLE',
+                    watering_duration_min: raw.watering_duration_min ?? raw.d,
+                    soil_threshold_low: raw.soil_threshold_low ?? raw.lo,
+                    soil_threshold_high: raw.soil_threshold_high ?? raw.hi,
+                    rssi: raw.rssi,
+                    snr: raw.snr,
+                    stats: raw.stats ?? {
+                        cycles: raw.c ?? 0,
+                        on_sec: raw.t ?? 0,
+                        avg_soil: raw.a ?? 0,
+                        samples: raw.n ?? 0,
+                        uptime: raw.u ?? 0
+                    }
+                };
+                
+                lastUpdate[id] = Date.now();
+                lastNodeData[id] = data;  // Lưu dữ liệu gần nhất để dùng khi cập nhật UI
+                updateNodeOnlineStatus(id, true);
+                updateNodeUI(id, data);
+                updateAdaptivePanel(id, data);
+                addChartData(id, data.soil);
+                checkRelayChange(id, data.relay);
+            } catch (e) { addLog('JSON Error: ' + e.message, 'error'); }
+        }
+
+        // ================= UPDATE NODE UI =================
+        function updateNodeUI(id, data) {
+            const low = data.soil_threshold_low || nodeConfigs[id].low;
+            const high = data.soil_threshold_high || nodeConfigs[id].high;
+            if (data.soil_threshold_low !== undefined) nodeConfigs[id].low = data.soil_threshold_low;
+            if (data.soil_threshold_high !== undefined) nodeConfigs[id].high = data.soil_threshold_high;
+            if (data.watering_duration_min !== undefined) nodeConfigs[id].duration = data.watering_duration_min;
+            if (data.mode !== undefined) nodeConfigs[id].mode = data.mode;
+
+            if (data.soil !== undefined) {
+                const soilEl = document.getElementById('soil-' + id);
+                const barEl = document.getElementById('soilbar-' + id);
+                soilEl.innerHTML = data.soil.toFixed(1) + '<span class="unit">%</span>';
+                barEl.style.width = Math.min(data.soil, 100) + '%';
+                let cls = 'normal'; if (data.soil < low) cls = 'dry'; else if (data.soil > high) cls = 'wet';
+                soilEl.className = 'soil-value ' + cls;
+                barEl.className = 'soil-bar-fill ' + cls;
+                document.getElementById('legend-' + id).innerHTML = `<span><span class="dot dry"></span> Khô (&lt;${low}%)</span><span><span class="dot normal"></span> Bình thường</span><span><span class="dot wet"></span> Đủ ẩm (&gt;${high}%)</span>`;
+            }
+
+            document.getElementById('cfg-low-' + id).textContent = low + '%';
+            document.getElementById('cfg-high-' + id).textContent = high + '%';
+            document.getElementById('cfg-dur-' + id).textContent = (data.watering_duration_min || nodeConfigs[id].duration) + ' ph';
+
+            if (data.rssi !== undefined) {
+                document.getElementById('rssi-' + id).textContent = data.rssi;
+                let sig = 'poor'; if (data.rssi > -50) sig = 'excellent'; else if (data.rssi > -70) sig = 'good'; else if (data.rssi > -90) sig = 'fair';
+                document.getElementById('signal-' + id).className = 'signal-icon ' + sig;
+            }
+            if (data.snr !== undefined) document.getElementById('snr-' + id).textContent = data.snr.toFixed(1);
+
+            const relayEl = document.getElementById('relay-' + id);
+            if (data.relay) { relayEl.className = 'relay-status on'; relayEl.innerHTML = '🔌 VAN NƯỚC: <b>BẬT</b>'; }
+            else { relayEl.className = 'relay-status off'; relayEl.innerHTML = '🔌 VAN NƯỚC: TẮT'; }
+
+            const stateEl = document.getElementById('state-' + id);
+            const card = document.getElementById('card-' + id);
+            const modeEl = document.getElementById('mode-' + id);
+            const faultEl = document.getElementById('fault-' + id);
+            const stateMap = { 'IDLE': 'Chờ', 'IRRIGATING': 'Đang tưới', 'COOLDOWN': 'Nghỉ', 'MANUAL': 'Thủ công', 'FAULT': 'Lỗi' };
+            stateEl.textContent = stateMap[data.state] || data.state;
+            stateEl.className = 'node-state ' + (data.state || 'idle').toLowerCase();
+            card.classList.remove('mode-auto', 'mode-manual', 'mode-schedule');
+            if (data.state === 'FAULT') { modeEl.className = 'mode-indicator unknown'; modeEl.innerHTML = '🚨 LỖI'; faultEl.classList.add('show'); }
+            else {
+                faultEl.classList.remove('show');
+                const mode = data.mode || 'AUTO';
+                if (mode === 'MANUAL') { card.classList.add('mode-manual'); modeEl.className = 'mode-indicator manual'; modeEl.innerHTML = '🎛️ THỦ CÔNG'; }
+                else if (mode === 'SCHEDULE') { card.classList.add('mode-schedule'); modeEl.className = 'mode-indicator schedule'; modeEl.innerHTML = '⏰ THEO LỊCH'; }
+                else { card.classList.add('mode-auto'); modeEl.className = 'mode-indicator auto'; modeEl.innerHTML = '🤖 TỰ ĐỘNG'; }
+            }
+            document.getElementById('update-' + id).textContent = 'Cập nhật: ' + new Date().toLocaleTimeString('vi-VN');
+        }
+
+        // ================= ADAPTIVE LEARNING =================
+        function updateAdaptivePanel(id, data) {
+            if (!data.stats) return;
+            const stats = data.stats;
+            nodeStats[id] = stats;
+
+            // Update UI
+            document.getElementById('stat-cycles-' + id).textContent = stats.cycles || 0;
+            document.getElementById('stat-ontime-' + id).textContent = formatSeconds(stats.on_sec || 0);
+            document.getElementById('stat-avgsoil-' + id).textContent = (stats.avg_soil || 0).toFixed(1) + '%';
+            document.getElementById('stat-samples-' + id).textContent = stats.samples || 0;
+            document.getElementById('adaptive-uptime-' + id).textContent = 'Uptime: ' + (stats.uptime || 0) + ' phút';
+
+            // Calculate confidence (based on samples collected)
+            const confidence = Math.min((stats.samples || 0) / ADAPTIVE_MIN_SAMPLES * 100, 100);
+            document.getElementById('confidence-' + id).style.width = confidence + '%';
+
+            // Run adaptive algorithm
+            calculateAdaptiveRecommendation(id, stats);
+        }
+
+        function formatSeconds(sec) {
+            if (sec < 60) return sec + 's';
+            if (sec < 3600) return Math.floor(sec / 60) + 'm ' + (sec % 60) + 's';
+            return Math.floor(sec / 3600) + 'h ' + Math.floor((sec % 3600) / 60) + 'm';
+        }
+
+        function calculateAdaptiveRecommendation(id, stats) {
+            const cfg = nodeConfigs[id];
+            const panel = document.getElementById('adaptive-' + id);
+            const header = document.getElementById('adaptive-header-' + id);
+            const recPanel = document.getElementById('recommendation-' + id);
+
+            // Chưa đủ dữ liệu
+            if ((stats.samples || 0) < ADAPTIVE_MIN_SAMPLES || (stats.uptime || 0) < ADAPTIVE_MIN_UPTIME) {
+                panel.classList.remove('has-recommendation');
+                header.classList.remove('has-recommendation');
+                recPanel.classList.remove('show');
+                recommendations[id].hasRec = false;
+                return;
+            }
+
+            let newLow = cfg.low;
+            let newHigh = cfg.high;
+            let reason = '';
+            let needAdjust = false;
+
+            const avgSoil = stats.avg_soil || 0;
+            const cycles = stats.cycles || 0;
+
+            // Rule 1: Độ ẩm trung bình quá cao (đất luôn ẩm) → Tăng ngưỡng
+            if (avgSoil > ADAPTIVE_AVG_TOO_WET) {
+                newLow = Math.min(cfg.low + ADAPTIVE_ADJUST_STEP, 50);
+                newHigh = Math.min(cfg.high + ADAPTIVE_ADJUST_STEP, 70);
+                reason = '💧 Đất luôn ẩm (' + avgSoil.toFixed(0) + '%) → Nên tăng ngưỡng để tiết kiệm nước';
+                needAdjust = true;
+            }
+            // Rule 2: Độ ẩm trung bình quá thấp (đất luôn khô) → Giảm ngưỡng
+            else if (avgSoil < ADAPTIVE_AVG_TOO_DRY) {
+                newLow = Math.max(cfg.low - ADAPTIVE_ADJUST_STEP, 15);
+                newHigh = Math.max(cfg.high - ADAPTIVE_ADJUST_STEP, 30);
+                reason = '🏜️ Đất luôn khô (' + avgSoil.toFixed(0) + '%) → Nên giảm ngưỡng để tưới sớm hơn';
+                needAdjust = true;
+            }
+            // Rule 3: Bơm bật quá nhiều lần → Mở rộng khoảng cách ngưỡng
+            else if (cycles > ADAPTIVE_CYCLES_TOO_MANY) {
+                newLow = Math.max(cfg.low - 2, 15);
+                newHigh = Math.min(cfg.high + 3, 70);
+                reason = '🔄 Bơm bật ' + cycles + ' lần/ngày → Mở rộng ngưỡng để giảm bật/tắt liên tục';
+                needAdjust = true;
+            }
+
+            // Kiểm tra xem có thay đổi thực sự không
+            if (needAdjust && (newLow !== cfg.low || newHigh !== cfg.high)) {
+                recommendations[id] = { hasRec: true, newLow, newHigh, reason };
+                
+                panel.classList.add('has-recommendation');
+                header.classList.add('has-recommendation');
+                recPanel.classList.add('show');
+                
+                document.getElementById('rec-text-' + id).textContent = reason;
+                document.getElementById('rec-low-current-' + id).textContent = cfg.low + '%';
+                document.getElementById('rec-low-new-' + id).textContent = '→ ' + newLow + '%';
+                document.getElementById('rec-high-current-' + id).textContent = cfg.high + '%';
+                document.getElementById('rec-high-new-' + id).textContent = '→ ' + newHigh + '%';
+            } else {
+                panel.classList.remove('has-recommendation');
+                header.classList.remove('has-recommendation');
+                recPanel.classList.remove('show');
+                recommendations[id].hasRec = false;
+            }
+        }
+
+        function acceptRecommendation(id) {
+            const rec = recommendations[id];
+            if (!rec.hasRec) return;
+
+            const payload = {
+                id: id,
+                type: 'config',
+                mode: 'AUTO',
+                soil_threshold_low: rec.newLow,
+                soil_threshold_high: rec.newHigh,
+                watering_duration_min: nodeConfigs[id].duration
+            };
+
+            client.publish(TOPIC_CMD, JSON.stringify(payload), { qos: 0 });
+            addLog(`🧠 Đã áp dụng ngưỡng tự học cho ${id === 'n1' ? 'Node 1' : 'Node 2'}: Low=${rec.newLow}%, High=${rec.newHigh}%`, 'success');
+            
+            // Cập nhật nodeConfigs ngay lập tức
+            nodeConfigs[id].low = rec.newLow;
+            nodeConfigs[id].high = rec.newHigh;
+            
+            // Cập nhật UI ngay lập tức (không cần đợi Node phản hồi)
+            const currentData = lastNodeData[id] || {};
+            updateNodeUI(id, {
+                ...currentData,
+                soil_threshold_low: rec.newLow,
+                soil_threshold_high: rec.newHigh
+            });
+            
+            // Reset recommendation
+            recommendations[id].hasRec = false;
+            document.getElementById('adaptive-' + id).classList.remove('has-recommendation');
+            document.getElementById('recommendation-' + id).classList.remove('show');
+            
+            // Reset stats on node
+            client.publish(TOPIC_CMD, JSON.stringify({ id: id, type: 'reset_stats' }), { qos: 0 });
+        }
+
+        function rejectRecommendation(id) {
+            recommendations[id].hasRec = false;
+            document.getElementById('adaptive-' + id).classList.remove('has-recommendation');
+            document.getElementById('recommendation-' + id).classList.remove('show');
+            addLog(`Đã bỏ qua đề xuất cho ${id === 'n1' ? 'Node 1' : 'Node 2'}`, 'info');
+        }
+
+        // ================= CHART =================
+        function initChart() {
+            const ctx = document.getElementById('soilChart').getContext('2d');
+            chart = new Chart(ctx, {
+                type: 'line',
+                data: { labels: [], datasets: [
+                    { label: 'Node 1', data: [], borderColor: '#3498db', backgroundColor: 'rgba(52,152,219,0.1)', borderWidth: 2, tension: 0.3, fill: true, pointRadius: 2 },
+                    { label: 'Node 2', data: [], borderColor: '#2ecc71', backgroundColor: 'rgba(46,204,113,0.1)', borderWidth: 2, tension: 0.3, fill: true, pointRadius: 2 }
+                ]},
+                options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { color: '#aaa' } } }, scales: { x: { ticks: { color: '#666' }, grid: { color: 'rgba(255,255,255,0.05)' } }, y: { min: 0, max: 100, ticks: { color: '#666', callback: v => v + '%' }, grid: { color: 'rgba(255,255,255,0.05)' } } } }
+            });
+        }
+
+        function addChartData(id, soil) {
+            const now = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+            if (!chartData.labels.length || chartData.labels[chartData.labels.length - 1] !== now) { chartData.labels.push(now); chartData.n1.push(null); chartData.n2.push(null); }
+            chartData[id][chartData.labels.length - 1] = soil;
+            if (chartData.labels.length > 30) { chartData.labels.shift(); chartData.n1.shift(); chartData.n2.shift(); }
+            chart.data.labels = chartData.labels; chart.data.datasets[0].data = chartData.n1; chart.data.datasets[1].data = chartData.n2; chart.update('none');
+            try { localStorage.setItem('chartData', JSON.stringify(chartData)); } catch (e) {}
+        }
+
+        function loadChartData() { try { const s = localStorage.getItem('chartData'); if (s) { chartData = JSON.parse(s); chart.data.labels = chartData.labels; chart.data.datasets[0].data = chartData.n1; chart.data.datasets[1].data = chartData.n2; chart.update('none'); } } catch (e) {} }
+        function clearChart() { chartData = { n1: [], n2: [], labels: [] }; chart.data.labels = []; chart.data.datasets[0].data = []; chart.data.datasets[1].data = []; chart.update(); localStorage.removeItem('chartData'); addLog('Đã xóa biểu đồ', 'info'); }
+
+        // ================= UTILITY FUNCTIONS =================
+        function checkRelayChange(id, relay) { if (previousRelayState[id] !== null && previousRelayState[id] !== relay) { addLog(`${id === 'n1' ? 'Node 1' : 'Node 2'}: Van nước ${relay ? 'BẬT' : 'TẮT'}`, relay ? 'success' : 'info'); } previousRelayState[id] = relay; }
+        // LoRa-aware offline detection: checks for "late" state (delayed update) before marking offline
+        // This reflects eventual consistency rather than realtime behavior, appropriate for LoRa networks
+        function checkOfflineNodes() {
+            const now = Date.now();
+            const LATE_THRESHOLD = SEND_INTERVAL * 1.2;  // 18 seconds: slightly longer than send interval
+            
+            ['n1', 'n2'].forEach(id => {
+                if (lastUpdate[id] === 0) return;  // No data received yet
+                
+                const timeSinceUpdate = now - lastUpdate[id];
+                const statusEl = document.getElementById('online-' + id);
+                const currentStatus = statusEl.className.includes('online') ? 'online' : 
+                                     statusEl.className.includes('late') ? 'late' : 'offline';
+                
+                // Check offline first (most severe)
+                if (timeSinceUpdate > OFFLINE_TIMEOUT && currentStatus !== 'offline') {
+                    updateNodeOnlineStatus(id, 'offline');
+                    addLog(`${id === 'n1' ? 'Node 1' : 'Node 2'}: Mất kết nối`, 'warning');
+                }
+                // Then check late (intermediate state)
+                else if (timeSinceUpdate > LATE_THRESHOLD && currentStatus === 'online') {
+                    updateNodeOnlineStatus(id, 'late');
+                }
+            });
+        }
+        // Updates node online status: 'online' (green), 'late' (yellow, non-blinking), or 'offline' (red, blinking)
+        // Late state indicates delayed update due to LoRa characteristics (ACK retries, half-duplex delays)
+        function updateNodeOnlineStatus(id, status) {
+            const el = document.getElementById('online-' + id);
+            const card = document.getElementById('card-' + id);
+            
+            if (status === 'online' || status === true) {
+                el.className = 'node-online-status online';
+                el.textContent = 'Online';
+                card.classList.remove('offline-node');
+                document.querySelectorAll(`#card-${id} .btn`).forEach(btn => btn.disabled = false);
+            } else if (status === 'late') {
+                el.className = 'node-online-status late';
+                el.textContent = 'Late';
+                card.classList.remove('offline-node');
+                document.querySelectorAll(`#card-${id} .btn`).forEach(btn => btn.disabled = false);  // Still allow commands
+            } else {  // offline or false
+                el.className = 'node-online-status offline';
+                el.textContent = 'Offline';
+                card.classList.add('offline-node');
+                document.querySelectorAll(`#card-${id} .btn`).forEach(btn => btn.disabled = true);
+            }
+        }
+        function updateMQTTStatus(c) { const el = document.getElementById('mqttStatus'); const t = document.getElementById('mqttText'); if (c) { el.className = 'status-badge connected'; t.textContent = 'Đã kết nối'; } else { el.className = 'status-badge disconnected'; t.textContent = 'Mất kết nối'; } }
+        function updateGatewayStatus(o) { const el = document.getElementById('gwStatus'); const t = document.getElementById('gwText'); if (o) { el.className = 'status-badge online'; t.textContent = 'Gateway: Online'; } else { el.className = 'status-badge offline'; t.textContent = 'Gateway: Offline'; } }
+
+        // ================= COMMANDS =================
+        function sendLegacyCmd(id, cmd) { if (!client?.connected) { alert('Chưa kết nối MQTT!'); return; } client.publish(TOPIC_CMD, JSON.stringify({ id, cmd })); addLog(`Gửi ${cmd} → ${id === 'n1' ? 'Node 1' : 'Node 2'}`, 'success'); }
+        function showConfigModal(id) { currentConfigNode = id; document.getElementById('configNodeId').textContent = id === 'n1' ? '1' : '2'; const c = nodeConfigs[id]; document.getElementById('configMode').value = c.mode || 'AUTO'; document.getElementById('configLow').value = c.low; document.getElementById('configHigh').value = c.high; document.getElementById('configDuration').value = c.duration; document.getElementById('configLowValue').textContent = c.low + '%'; document.getElementById('configHighValue').textContent = c.high + '%'; document.getElementById('configModal').classList.add('show'); }
+        function hideConfigModal() { document.getElementById('configModal').classList.remove('show'); currentConfigNode = null; }
+        function applyConfig() { if (!currentConfigNode || !client?.connected) return; const low = parseInt(document.getElementById('configLow').value), high = parseInt(document.getElementById('configHigh').value); if (low >= high) { alert('Ngưỡng thấp phải < ngưỡng cao!'); return; } client.publish(TOPIC_CMD, JSON.stringify({ id: currentConfigNode, type: 'config', mode: document.getElementById('configMode').value, watering_duration_min: parseInt(document.getElementById('configDuration').value), soil_threshold_low: low, soil_threshold_high: high })); addLog(`Cấu hình ${currentConfigNode === 'n1' ? 'Node 1' : 'Node 2'}: Low=${low}%, High=${high}%`, 'success'); hideConfigModal(); }
+        function resetConfig() { if (!currentConfigNode || !client?.connected) return; if (!confirm(`Reset cấu hình ${currentConfigNode === 'n1' ? 'Node 1' : 'Node 2'} về mặc định?\n\nNgưỡng thấp: 35%\nNgưỡng cao: 45%\nThời gian tưới: 5 phút\nChế độ: AUTO`)) return; const payload = { id: currentConfigNode, type: 'config', mode: 'AUTO', watering_duration_min: 5, soil_threshold_low: 35, soil_threshold_high: 45 }; client.publish(TOPIC_CMD, JSON.stringify(payload)); addLog(`🔄 Reset cấu hình ${currentConfigNode === 'n1' ? 'Node 1' : 'Node 2'} về mặc định`, 'success'); nodeConfigs[currentConfigNode] = { low: 35, high: 45, duration: 5, mode: 'AUTO' }; hideConfigModal(); }
+        function showScheduleModal(id) { currentScheduleNode = id; document.getElementById('scheduleNodeId').textContent = id === 'n1' ? '1' : '2'; document.getElementById('scheduleDuration').value = 10; document.getElementById('scheduleModal').classList.add('show'); }
+        function hideScheduleModal() { document.getElementById('scheduleModal').classList.remove('show'); currentScheduleNode = null; }
+        function applySchedule() { if (!currentScheduleNode || !client?.connected) return; const d = parseInt(document.getElementById('scheduleDuration').value); if (d < 1 || d > 60) { alert('Thời gian 1-60 phút!'); return; } client.publish(TOPIC_CMD, JSON.stringify({ id: currentScheduleNode, type: 'schedule', watering_duration_min: d })); addLog(`Tưới ${d} phút → ${currentScheduleNode === 'n1' ? 'Node 1' : 'Node 2'}`, 'success'); hideScheduleModal(); }
+
+        // ================= LOG =================
+        function addLog(msg, type = 'info') { const c = document.getElementById('logContainer'); const e = document.createElement('div'); e.className = 'log-entry ' + type; e.innerHTML = `<span class="log-time">[${new Date().toLocaleTimeString('vi-VN')}]</span><span class="log-msg">${msg}</span>`; c.insertBefore(e, c.firstChild); while (c.children.length > 50) c.removeChild(c.lastChild); }
+        function clearLog() { document.getElementById('logContainer').innerHTML = ''; addLog('Đã xóa log', 'info'); }
+
+        // Close modals on outside click
+        document.getElementById('configModal').addEventListener('click', e => { if (e.target.id === 'configModal') hideConfigModal(); });
+        document.getElementById('scheduleModal').addEventListener('click', e => { if (e.target.id === 'scheduleModal') hideScheduleModal(); });
+    </script>
+</body>
+</html>
+
